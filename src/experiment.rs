@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::stats::{chi_squared_test, welch_t_test, ChiSquaredResult, WelchTResult};
+use crate::stats::{try_chi_squared_test, try_welch_t_test, ChiSquaredResult, WelchTResult};
 
 /// A variant in an A/B test.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,15 +141,7 @@ impl Experiment {
         }
         let a = &self.variants[0];
         let b = &self.variants[1];
-        if a.trials == 0 || b.trials == 0 {
-            return None;
-        }
-        Some(chi_squared_test(
-            a.successes,
-            a.trials,
-            b.successes,
-            b.trials,
-        ))
+        try_chi_squared_test(a.successes, a.trials, b.successes, b.trials).ok()
     }
 
     /// Run Welch's t-test on first two variants (continuous data).
@@ -159,10 +151,7 @@ impl Experiment {
         }
         let a = &self.variants[0];
         let b = &self.variants[1];
-        if a.values.is_empty() || b.values.is_empty() {
-            return None;
-        }
-        Some(welch_t_test(&a.values, &b.values))
+        try_welch_t_test(&a.values, &b.values).ok()
     }
 
     /// Generate full experiment report.
@@ -173,34 +162,43 @@ impl Experiment {
         let summaries: Vec<VariantSummary> =
             self.variants.iter().map(VariantSummary::from).collect();
 
-        let winner = if let Some(ref w) = welch {
-            if w.significant {
-                Some(if w.mean_a > w.mean_b {
-                    self.variants[0].name.clone()
-                } else {
-                    self.variants[1].name.clone()
-                })
-            } else {
-                None
-            }
-        } else if let Some(ref c) = chi2 {
-            if c.significant {
-                let rate_a = self.variants[0].conversion_rate();
-                let rate_b = self.variants[1].conversion_rate();
-                Some(if rate_a > rate_b {
-                    self.variants[0].name.clone()
-                } else {
-                    self.variants[1].name.clone()
-                })
-            } else {
-                None
-            }
+        // With two tests on one experiment, each must pass at half the level.
+        let alpha = if chi2.is_some() && welch.is_some() {
+            0.025
         } else {
-            None
+            0.05
+        };
+        // For each test that passes: is variant 0 the higher one?
+        let mut leads = Vec::new();
+        if chi2
+            .as_ref()
+            .is_some_and(|c| c.significant && c.p_value < alpha)
+        {
+            leads.push(self.variants[0].conversion_rate() > self.variants[1].conversion_rate());
+        }
+        if let Some(w) = welch.as_ref().filter(|w| w.p_value < alpha) {
+            leads.push(w.difference > 0.0);
+        }
+        let disagree = leads.windows(2).any(|p| p[0] != p[1]);
+        let winner = match leads.first() {
+            Some(&first) if self.variants.len() == 2 && !disagree => {
+                Some(self.variants[usize::from(!first)].name.clone())
+            }
+            _ => None,
         };
 
         let recommendation = match &winner {
             Some(w) => format!("Winner: {} — statistically significant difference detected", w),
+            None if self.variants.len() != 2 => format!(
+                "No winner: a report compares exactly two variants, this experiment has {}.",
+                self.variants.len()
+            ),
+            None if disagree => {
+                "No winner: conversion rate and values favour different variants.".into()
+            }
+            None if chi2.is_none() && welch.is_none() => {
+                "No winner: the data is missing or invalid, so no test was run.".into()
+            }
             None => "No statistically significant difference. Continue collecting data or stop the test.".into(),
         };
 

@@ -6,9 +6,9 @@ Statistical A/B testing in Rust — chi-squared tests for conversion rates, Welc
 
 - Compare two conversion rates with a **chi-squared test** and get p-values, significance, and critical values
 - Compare two continuous samples (revenue, latency, etc.) with **Welch's t-test** including confidence intervals on the difference
-- Compute **confidence intervals** for proportions and means at any confidence level
-- Run structured **experiments** with named variants, automatic winner detection, and full reports
-- Zero external math dependencies — Lanczos gamma, A&S erf, normal/t CDF approximations all built in
+- Compute Student-t **confidence intervals** for a mean at any confidence level between 0 and 1
+- Run structured **experiments** with named variants, winner detection between two variants, and full reports
+- Zero external math dependencies — Lanczos gamma and the incomplete beta and gamma functions are built in
 
 ## Quick Start
 
@@ -22,7 +22,7 @@ exp.add_variant(Variant::new("treatment").with_conversion(150, 200));
 
 let report = exp.report();
 println!("Winner: {:?}", report.winner);
-// Each variant gets conversion rate, z-score against the others
+// Each variant gets a conversion rate, mean, standard deviation and size
 
 // Continuous metric test: does treatment increase revenue?
 let mut exp2 = Experiment::new("revenue");
@@ -43,7 +43,8 @@ println!("t = {:.3}, p = {:.3}, diff = {:.3} [{:.3}, {:.3}]",
 |----------|-----------|---------|
 | `chi_squared_test` | `(successes_a, trials_a, successes_b, trials_b) → ChiSquaredResult` | chi2 statistic, p-value, significance, critical value |
 | `welch_t_test` | `(&[f64], &[f64]) → WelchTResult` | t-statistic, p-value, CI on difference, means |
-| `confidence_interval` | `(mean, std_dev, n, confidence) → (f64, f64)` | Lower and upper bounds |
+| `confidence_interval` | `(&[f64], confidence) → (f64, f64, f64)` | Mean, lower and upper bounds |
+| `try_chi_squared_test`, `try_welch_t_test`, `try_confidence_interval` | same inputs → `Result<_, StatsError>` | Say why a test could not run |
 
 ### Experiment Builder
 
@@ -51,8 +52,17 @@ println!("t = {:.3}, p = {:.3}, diff = {:.3} [{:.3}, {:.3}]",
 |------|---------|
 | `Experiment` | Named experiment with multiple variants, produces reports |
 | `Variant` | Named group with conversion counts or continuous values |
-| `ExperimentReport` | Winner, rankings, chi-squared and t-test results |
+| `ExperimentReport` | Winner, summaries, chi-squared and t-test results |
 | `VariantSummary` | Per-variant stats: rate, mean, std dev, sample size |
+
+## What `significant` means
+
+- p < 0.05, two-sided.
+- The chi-squared test also needs every expected count to be at least 5. Below that it reports a p-value but never `significant`.
+- A report with both conversion data and values runs two tests. A winner then needs p < 0.025 in one of them, and the other must not say the opposite.
+- A report names a winner only for exactly two variants.
+- The plain functions return NaN and `significant: false` for impossible input. The `try_` functions return an error.
+- Looking at the results again and again while data arrives raises the false positive rate. This crate does not correct for that.
 
 ## How It Fits
 
@@ -65,14 +75,20 @@ The C port lives at [ab-testing-c](https://github.com/SuperInstance/ab-testing-c
 
 ## Testing
 
-**11 tests** covering chi-squared calculation, Welch's t-test, confidence intervals, experiment reports, and edge cases (empty samples, equal groups).
+`cargo test` checks both p-values against numerical integration on random inputs.
 
-## Installation
+## Install
 
 ```toml
-# Cargo.toml
 [dependencies]
-ab-testing = { git = "https://github.com/SuperInstance/ab-testing-rs" }
+ab-testing = "0.1.1"
 ```
 
 Requires Rust 2021 edition. Depends on `serde` and `serde_json` for serializable results.
+
+## Version history
+
+| Version | Released | Changes |
+|---|---|---|
+| 0.1.1 | see crates.io | Correct p-values and intervals. No panics on impossible counts. |
+| 0.1.0 | see crates.io | First release. |

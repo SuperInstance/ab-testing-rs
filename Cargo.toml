@@ -1,6 +1,6 @@
 [package]
 name = "ab-testing"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A/B testing with chi-squared and Welch's t-test — Rust port of ab-testing"
 license = "MIT"
